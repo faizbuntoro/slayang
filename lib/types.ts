@@ -46,6 +46,7 @@ export interface Step {
   cy?: number;
   z?: number;
   frameId?: string;
+  notes?: string; // catatan presenter, ditampilkan di presenter view
 }
 
 export interface Camera {

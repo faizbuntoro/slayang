@@ -39,6 +39,8 @@ interface EditorState {
   presentIdx: number;
   subIdx: number;
   animMenu: boolean;
+  presenterOn: boolean;
+  presenterSec: number;
   activeStepId: string | null;
   tip: Tip | null;
   theme: Theme;
@@ -101,7 +103,7 @@ export default class Editor extends React.Component<Props, EditorState> {
     vpW: 1200, vpH: 700,
     selectedId: null, selectedIds: [], marquee: null, selectedConnId: null, editingId: null,
     connectMode: false, connectFrom: null, editingConnId: null,
-    mode: 'edit', presentIdx: 0, subIdx: 0, animMenu: false, activeStepId: null, tip: null, theme: 'dark',
+    mode: 'edit', presentIdx: 0, subIdx: 0, animMenu: false, presenterOn: false, presenterSec: 0, activeStepId: null, tip: null, theme: 'dark',
     showSettings: false, settings: {}, stepDrag: null,
     saveStatus: '', loaded: false, docName: 'Slayang',
     recOn: false, recSec: 0, recError: '',
@@ -118,6 +120,8 @@ export default class Editor extends React.Component<Props, EditorState> {
 
   private _ro: ResizeObserver | null = null;
   private _anim: object | null = null;
+  private _presenterTick: ReturnType<typeof setInterval> | undefined;
+  private _presenterT0 = 0;
   private _saveT: ReturnType<typeof setTimeout> | undefined;
   private _thumbRaf: number | null = null;
   private _thumbEls: Record<string, HTMLCanvasElement> = {};
@@ -155,6 +159,10 @@ export default class Editor extends React.Component<Props, EditorState> {
   private _recErrT: ReturnType<typeof setTimeout> | undefined;
   private _recDrawTick: ReturnType<typeof setInterval> | undefined;
   private _gridPat: { step: number; light: boolean; pat: CanvasPattern } | null = null;
+  // Waktu reveal tiap objek beranimasi selama merekam — untuk memutar efek
+  // pop/slide di frame rekaman (DOM CSS transition tidak terekam canvas).
+  private _recReveal: Record<string, number> = {};
+  private _recFirstFrame = false;
 
   startRec = async () => {
     if (this._recorder) return;
@@ -181,6 +189,8 @@ export default class Editor extends React.Component<Props, EditorState> {
       this.recFail('Gagal menyiapkan kanvas perekaman.');
       return;
     }
+    this._recReveal = {};
+    this._recFirstFrame = true;
     const drawFrame = () => this.drawRecFrame(cctx, REC_W, REC_H);
     drawFrame();
     clearInterval(this._recDrawTick);
@@ -378,14 +388,49 @@ export default class Editor extends React.Component<Props, EditorState> {
       }
     });
 
+    // Status reveal objek beranimasi: belum muncul = dilewati; baru muncul =
+    // digambar dengan efek pop/slide berbasis waktu (paralel dengan CSS di DOM).
+    const nowMs = performance.now();
+    const stepIdxById: Record<string, number> = {};
+    s.steps.forEach((st, i) => { stepIdxById[st.id] = i; });
+    const revealPos: Record<string, number> = {};
+    s.steps.forEach((st) => this.revealsForStep(st.id).forEach((o, p) => { revealPos[o.id] = p; }));
+    const revealDraw = (o: CanvasObj): { alpha: number; sc: number; ty: number } | 'hidden' | null => {
+      if (s.mode !== 'present' || !o.anim || !o.animStep || stepIdxById[o.animStep] == null) return null;
+      const j = stepIdxById[o.animStep];
+      const p = revealPos[o.id] ?? 0;
+      const shown = s.presentIdx > j || (s.presentIdx === j && s.subIdx > p);
+      if (!shown) { delete this._recReveal[o.id]; return 'hidden'; }
+      if (this._recReveal[o.id] == null) this._recReveal[o.id] = this._recFirstFrame ? -1e9 : nowMs;
+      const t = nowMs - this._recReveal[o.id];
+      const D = 460;
+      if (t >= D) return null;
+      const pr = Math.max(0, t / D);
+      const alpha = Math.min(1, t / 300);
+      if (o.anim === 'pop') {
+        const c1 = 1.70158, c3 = c1 + 1;
+        const e = 1 + c3 * Math.pow(pr - 1, 3) + c1 * Math.pow(pr - 1, 2); // easeOutBack — sedikit memantul
+        return { alpha, sc: 0.55 + 0.45 * e, ty: 0 };
+      }
+      const e = 1 - Math.pow(1 - pr, 3); // easeOutCubic
+      return { alpha, sc: 1, ty: o.h * 0.18 * (1 - e) };
+    };
+
     s.objects.forEach((o) => {
       if (o.type === 'frame') return;
+      const rv = revealDraw(o);
+      if (rv === 'hidden') return;
       const fs = o.fs || 1;
       const w = o.w, h = o.h;
       ctx.save();
       ctx.translate(X(o.x), Y(o.y));
       if (o.rot) ctx.rotate((o.rot * Math.PI) / 180);
       ctx.scale(k, k);
+      if (rv) {
+        ctx.globalAlpha = rv.alpha;
+        if (rv.ty) ctx.translate(0, rv.ty);
+        if (rv.sc !== 1) ctx.scale(rv.sc, rv.sc);
+      }
       if (o.type === 'text') {
         ctx.fillStyle = o.color || '#FBF8F0';
         this.trRect(ctx, -w / 2, -h / 2, w, h, 10);
@@ -446,6 +491,7 @@ export default class Editor extends React.Component<Props, EditorState> {
       }
       ctx.restore();
     });
+    this._recFirstFrame = false;
   }
 
   // ---- Persistensi ----
@@ -517,6 +563,7 @@ export default class Editor extends React.Component<Props, EditorState> {
     clearInterval(this._recTick);
     clearInterval(this._recDrawTick);
     clearTimeout(this._recErrT);
+    clearInterval(this._presenterTick);
     if (this._recorder && this._recorder.state !== 'inactive') { try { this._recorder.stop(); } catch {} }
     (this._recStreams || []).forEach((s) => s.getTracks().forEach((t) => t.stop()));
   }
@@ -746,7 +793,7 @@ export default class Editor extends React.Component<Props, EditorState> {
     const typing = !!(t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT'));
     if (e.key === 'Escape') {
       if (typing) { (t as HTMLElement).blur(); return; }
-      if (this.state.mode === 'present') { this.exitPresent(); return; }
+      if (this.state.mode === 'present') { if (this.state.presenterOn) this.exitPresenterView(); else this.exitPresent(); return; }
       this.setState({ connectMode: false, connectFrom: null, selectedId: null, selectedIds: [], marquee: null, selectedConnId: null, editingId: null, editingConnId: null });
       return;
     }
@@ -1456,6 +1503,26 @@ export default class Editor extends React.Component<Props, EditorState> {
     }
   };
 
+  // ---- Presenter view (jendela ini sendiri jadi konsol: kanvas + catatan + kontrol) ----
+  startPresenterView = () => {
+    if (!this.state.steps.length) return;
+    this.setState({
+      mode: 'present', presentIdx: 0, subIdx: 0, presenterOn: true, presenterSec: 0, animMenu: false,
+      selectedId: null, selectedIds: [], selectedConnId: null, editingId: null, connectMode: false, connectFrom: null,
+    });
+    this.animateTo(this.stepCamera(this.state.steps[0]));
+    clearInterval(this._presenterTick);
+    this._presenterT0 = Date.now();
+    this._presenterTick = setInterval(() => {
+      this.setState({ presenterSec: Math.floor((Date.now() - this._presenterT0) / 1000) });
+    }, 500);
+  };
+
+  exitPresenterView = () => {
+    clearInterval(this._presenterTick);
+    this.setState({ presenterOn: false, mode: 'edit' });
+  };
+
   // Set / hapus animasi objek terpilih (ditautkan ke langkah aktif)
   setObjAnim = (id: string, kind: AnimKind | null) => {
     this.pushHistory('anim:' + id);
@@ -1540,6 +1607,7 @@ export default class Editor extends React.Component<Props, EditorState> {
     const showMakeStep = isEdit && !!selObj && selObj.type === 'frame' && !s.steps.some((st) => st.frameId === selObj.id);
     const hasObjSelection = isEdit && (s.selectedIds || []).length > 0;
     const cur = s.steps[s.presentIdx];
+    const nextStepObj = s.steps[s.presentIdx + 1] || null;
     const sd = s.stepDrag;
     const gw = 1.6 / c.z;
 
@@ -1627,6 +1695,10 @@ export default class Editor extends React.Component<Props, EditorState> {
                   <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M3 5 H15" /><circle cx="7" cy="5" r="1.9" fill="var(--panel)" /><path d="M3 9 H15" /><circle cx="11.5" cy="9" r="1.9" fill="var(--panel)" /><path d="M3 13 H15" /><circle cx="6" cy="13" r="1.9" fill="var(--panel)" /></svg>
                 </button>
               </div>
+              <button onClick={this.startPresenterView} title="Presenter view — presentasi dengan catatan, pratinjau langkah berikutnya & timer" className="hv"
+                style={{ height: 36, padding: '0 14px', border: '1px solid var(--panel-border)', borderRadius: 99, background: 'transparent', color: 'var(--text)', font: "600 13px 'Instrument Sans',sans-serif", cursor: 'pointer', opacity: s.steps.length ? 1 : 0.45 }}>
+                Presenter view
+              </button>
               <button onClick={this.startPresent} title="Mulai mode presentasi" className="hv-bright"
                 style={{ height: 36, padding: '0 16px', border: 'none', borderRadius: 99, background: 'var(--ac)', color: '#16303A', font: "700 13px 'Instrument Sans',sans-serif", cursor: 'pointer', boxShadow: 'var(--shadow-ui)', opacity: s.steps.length ? 1 : 0.45 }}>
                 ▶ Presentasikan
@@ -2054,57 +2126,73 @@ export default class Editor extends React.Component<Props, EditorState> {
                   }
                   return (
                     <div key={st.id} data-step-row="1"
-                      onClick={() => { this.setState({ activeStepId: st.id }); this.animateTo(this.stepCamera(st)); }}
-                      title="Klik untuk melompat ke tampilan ini"
                       style={{
-                        display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px 8px 6px', borderRadius: 9,
+                        display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px 8px 6px', borderRadius: 9,
                         background: active ? 'rgba(232,163,61,0.10)' : 'var(--row)',
                         border: `1px solid ${held || active ? 'rgba(232,163,61,0.45)' : 'var(--row-bd)'}`,
-                        cursor: 'pointer', position: 'relative', zIndex: held ? 5 : 1,
+                        position: 'relative', zIndex: held ? 5 : 1,
                         transform: ty ? `translateY(${ty}px)` : 'none',
                         transition: held ? 'none' : (sd ? 'transform 0.15s' : 'none'),
                         boxShadow: held ? 'var(--shadow-sm)' : 'none',
                       }}>
-                      <div onPointerDown={(e) => this.startStepDrag(e, i)} onClick={(e) => e.stopPropagation()} title="Seret untuk mengubah urutan" className="hv-ink"
-                        style={{ width: 16, height: 22, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)', cursor: held ? 'grabbing' : 'grab', touchAction: 'none' }}>
-                        <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor"><circle cx="3" cy="3" r="1.3" /><circle cx="7" cy="3" r="1.3" /><circle cx="3" cy="8" r="1.3" /><circle cx="7" cy="8" r="1.3" /><circle cx="3" cy="13" r="1.3" /><circle cx="7" cy="13" r="1.3" /></svg>
+                      <div
+                        onClick={() => { this.setState({ activeStepId: st.id }); this.animateTo(this.stepCamera(st)); }}
+                        title="Klik untuk melompat ke tampilan ini"
+                        style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                        <div onPointerDown={(e) => this.startStepDrag(e, i)} onClick={(e) => e.stopPropagation()} title="Seret untuk mengubah urutan" className="hv-ink"
+                          style={{ width: 16, height: 22, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)', cursor: held ? 'grabbing' : 'grab', touchAction: 'none' }}>
+                          <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor"><circle cx="3" cy="3" r="1.3" /><circle cx="7" cy="3" r="1.3" /><circle cx="3" cy="8" r="1.3" /><circle cx="7" cy="8" r="1.3" /><circle cx="3" cy="13" r="1.3" /><circle cx="7" cy="13" r="1.3" /></svg>
+                        </div>
+                        <div style={{ position: 'relative', width: 72, height: 40, flex: 'none', borderRadius: 6, overflow: 'hidden', border: '1px solid var(--row-bd)', background: 'var(--bg)' }}>
+                          <canvas ref={(el) => { if (el) { this._thumbEls[st.id] = el; this.scheduleThumbs(); } }} width={144} height={80} style={{ width: '100%', height: '100%', display: 'block' }} />
+                          <div style={{ position: 'absolute', left: 3, top: 3, minWidth: 14, height: 14, padding: '0 3px', borderRadius: 4, background: 'rgba(8,23,32,0.72)', color: '#F2CE8B', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontWeight: 700 }}>{i + 1}</div>
+                        </div>
+                        <input value={st.name} onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} spellCheck={false}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            this.pushHistory('sname:' + st.id);
+                            this.setState({
+                              steps: this.state.steps.map((x) => (x.id === st.id ? { ...x, name: v } : x)),
+                              objects: st.frameId ? this.state.objects.map((o) => (o.id === st.frameId ? { ...o, name: v } : o)) : this.state.objects,
+                            });
+                          }}
+                          style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', outline: 'none', color: 'var(--text)', font: "500 13px 'Instrument Sans',sans-serif", padding: '2px 0' }} />
+                        {!!st.frameId && (
+                          <div title="Langkah bingkai — kamera mengikuti bingkai di kanvas" style={{ flex: 'none', color: 'var(--muted)', display: 'flex', alignItems: 'center' }}>
+                            <svg width="12" height="12" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M2.5 6 V4 A1.5 1.5 0 0 1 4 2.5 H6" /><path d="M12 2.5 H14 A1.5 1.5 0 0 1 15.5 4 V6" /><path d="M15.5 12 V14 A1.5 1.5 0 0 1 14 15.5 H12" /><path d="M6 15.5 H4 A1.5 1.5 0 0 1 2.5 14 V12" /></svg>
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', gap: 1, flex: 'none' }}>
+                          {!st.frameId && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                this.pushHistory();
+                                const cam = this.state.camera;
+                                this.setState({ steps: this.state.steps.map((x) => (x.id === st.id ? { ...x, cx: cam.cx, cy: cam.cy, z: cam.z } : x)), activeStepId: st.id });
+                              }}
+                              title="Perbarui langkah ini ke tampilan saat ini" className="hv-amber"
+                              style={{ width: 22, height: 22, border: 'none', borderRadius: 6, background: 'transparent', color: 'var(--muted)', cursor: 'pointer', fontSize: 12, padding: 0 }}>⟳</button>
+                          )}
+                          <button
+                            onClick={(e) => { e.stopPropagation(); this.pushHistory(); this.setState({ steps: this.state.steps.filter((x) => x.id !== st.id) }); }}
+                            title="Hapus langkah" className="hv-del-step"
+                            style={{ width: 22, height: 22, border: 'none', borderRadius: 6, background: 'transparent', color: 'var(--muted)', cursor: 'pointer', fontSize: 12, padding: 0 }}>✕</button>
+                        </div>
                       </div>
-                      <div style={{ position: 'relative', width: 72, height: 40, flex: 'none', borderRadius: 6, overflow: 'hidden', border: '1px solid var(--row-bd)', background: 'var(--bg)' }}>
-                        <canvas ref={(el) => { if (el) { this._thumbEls[st.id] = el; this.scheduleThumbs(); } }} width={144} height={80} style={{ width: '100%', height: '100%', display: 'block' }} />
-                        <div style={{ position: 'absolute', left: 3, top: 3, minWidth: 14, height: 14, padding: '0 3px', borderRadius: 4, background: 'rgba(8,23,32,0.72)', color: '#F2CE8B', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontWeight: 700 }}>{i + 1}</div>
-                      </div>
-                      <input value={st.name} onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} spellCheck={false}
+                      <textarea
+                        value={st.notes || ''}
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        spellCheck={false}
+                        rows={1}
+                        placeholder="Catatan presenter (opsional)…"
                         onChange={(e) => {
                           const v = e.target.value;
-                          this.pushHistory('sname:' + st.id);
-                          this.setState({
-                            steps: this.state.steps.map((x) => (x.id === st.id ? { ...x, name: v } : x)),
-                            objects: st.frameId ? this.state.objects.map((o) => (o.id === st.frameId ? { ...o, name: v } : o)) : this.state.objects,
-                          });
+                          this.pushHistory('snotes:' + st.id);
+                          this.setState({ steps: this.state.steps.map((x) => (x.id === st.id ? { ...x, notes: v } : x)) });
                         }}
-                        style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', outline: 'none', color: 'var(--text)', font: "500 13px 'Instrument Sans',sans-serif", padding: '2px 0' }} />
-                      {!!st.frameId && (
-                        <div title="Langkah bingkai — kamera mengikuti bingkai di kanvas" style={{ flex: 'none', color: 'var(--muted)', display: 'flex', alignItems: 'center' }}>
-                          <svg width="12" height="12" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M2.5 6 V4 A1.5 1.5 0 0 1 4 2.5 H6" /><path d="M12 2.5 H14 A1.5 1.5 0 0 1 15.5 4 V6" /><path d="M15.5 12 V14 A1.5 1.5 0 0 1 14 15.5 H12" /><path d="M6 15.5 H4 A1.5 1.5 0 0 1 2.5 14 V12" /></svg>
-                        </div>
-                      )}
-                      <div style={{ display: 'flex', gap: 1, flex: 'none' }}>
-                        {!st.frameId && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              this.pushHistory();
-                              const cam = this.state.camera;
-                              this.setState({ steps: this.state.steps.map((x) => (x.id === st.id ? { ...x, cx: cam.cx, cy: cam.cy, z: cam.z } : x)), activeStepId: st.id });
-                            }}
-                            title="Perbarui langkah ini ke tampilan saat ini" className="hv-amber"
-                            style={{ width: 22, height: 22, border: 'none', borderRadius: 6, background: 'transparent', color: 'var(--muted)', cursor: 'pointer', fontSize: 12, padding: 0 }}>⟳</button>
-                        )}
-                        <button
-                          onClick={(e) => { e.stopPropagation(); this.pushHistory(); this.setState({ steps: this.state.steps.filter((x) => x.id !== st.id) }); }}
-                          title="Hapus langkah" className="hv-del-step"
-                          style={{ width: 22, height: 22, border: 'none', borderRadius: 6, background: 'transparent', color: 'var(--muted)', cursor: 'pointer', fontSize: 12, padding: 0 }}>✕</button>
-                      </div>
+                        style={{ width: '100%', minHeight: 26, resize: 'vertical', background: 'var(--bg)', border: '1px solid var(--row-bd)', borderRadius: 7, padding: '5px 8px', color: 'var(--text)', font: "400 11.5px 'Instrument Sans',sans-serif", outline: 'none' }} />
                     </div>
                   );
                 })}
@@ -2116,10 +2204,58 @@ export default class Editor extends React.Component<Props, EditorState> {
               </div>
             </div>
           )}
+
+          {/* Presenter view — konsol host: catatan, langkah berikutnya, timer, kontrol */}
+          {s.presenterOn && (
+            <div style={{ width: 360, flex: 'none', background: 'var(--panel)', borderLeft: '1px solid var(--divider)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 16px', borderBottom: '1px solid var(--divider)' }}>
+                <div style={{ width: 7, height: 7, flex: 'none', borderRadius: '50%', background: '#5ED9A6' }} />
+                <div style={{ fontVariantNumeric: 'tabular-nums', font: "700 15px 'Instrument Sans',sans-serif", color: 'var(--ink)' }}>
+                  {String(Math.floor(s.presenterSec / 60)).padStart(2, '0')}:{String(s.presenterSec % 60).padStart(2, '0')}
+                </div>
+                <div style={{ flex: 1 }} />
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>{s.presentIdx + 1} / {s.steps.length}</div>
+                <button onClick={this.exitPresenterView} title="Keluar presenter view (Esc)" className="hv"
+                  style={{ height: 28, padding: '0 12px', border: '1px solid var(--panel-border)', borderRadius: 99, background: 'transparent', color: 'var(--text)', font: "600 12px 'Instrument Sans',sans-serif", cursor: 'pointer' }}>
+                  Keluar
+                </button>
+              </div>
+              <div style={{ padding: 16, flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+                {nextStepObj && (
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--muted)', marginBottom: 8 }}>Langkah berikutnya</div>
+                    <div style={{ position: 'relative', width: '100%', aspectRatio: '16/9', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--row-bd)', background: 'var(--bg)' }}>
+                      <canvas ref={(el) => { if (el) { this._thumbEls[nextStepObj.id] = el; this.scheduleThumbs(); } }} width={288} height={162} style={{ width: '100%', height: '100%', display: 'block' }} />
+                    </div>
+                    <div style={{ marginTop: 7, fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>{nextStepObj.name}</div>
+                  </div>
+                )}
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--muted)', marginBottom: 8 }}>Catatan</div>
+                  <div style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--text)', whiteSpace: 'pre-wrap' }}>
+                    {cur?.notes || <span style={{ color: 'var(--faint)' }}>Tidak ada catatan untuk langkah ini.</span>}
+                  </div>
+                </div>
+              </div>
+              {!s.recOn && (
+                <div style={{ padding: '12px 16px 0', borderTop: '1px solid var(--divider)' }}>
+                  <button onClick={this.startRec} title="Rekam presentasi + narasi mikrofon, unduh sebagai video 1080p — panel catatan ini tidak ikut terekam" className="hv-rec"
+                    style={{ width: '100%', height: 34, border: '1px solid rgba(229,72,60,0.55)', borderRadius: 99, background: 'transparent', color: '#F0A493', font: "600 12.5px 'Instrument Sans',sans-serif", cursor: 'pointer' }}>
+                    ● Rekam presentasi
+                  </button>
+                </div>
+              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px', borderTop: s.recOn ? '1px solid var(--divider)' : 'none' }}>
+                <button onClick={this.prevStep} title="Langkah sebelumnya (←)" className="hv" style={{ width: 38, height: 38, flex: 'none', border: '1px solid var(--panel-border)', borderRadius: '50%', background: 'var(--row)', color: 'var(--ink)', fontSize: 16, cursor: 'pointer', padding: 0 }}>←</button>
+                <div style={{ flex: 1, textAlign: 'center', fontSize: 11.5, color: 'var(--muted)' }}>spasi / panah untuk lanjut</div>
+                <button onClick={this.nextStep} title="Langkah berikutnya (→ / spasi)" className="hv-bright" style={{ width: 38, height: 38, flex: 'none', border: 'none', borderRadius: '50%', background: 'var(--ac)', color: '#16303A', fontSize: 16, fontWeight: 700, cursor: 'pointer', padding: 0 }}>→</button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Bilah kendali presentasi */}
-        {isPresent && (
+        {isPresent && !s.presenterOn && (
           <div style={{ position: 'fixed', left: '50%', bottom: 22, transform: 'translate(-50%,0)', display: 'flex', alignItems: 'center', gap: 8, background: 'var(--overlay)', border: '1px solid var(--panel-border)', borderRadius: 99, padding: '8px 12px', zIndex: 50, animation: 'fadeUp .3s ease', boxShadow: 'var(--shadow-float)', backdropFilter: 'blur(8px)' }}>
             <button onClick={this.prevStep} title="Langkah sebelumnya (←)" className="hv" style={{ width: 34, height: 34, border: '1px solid var(--panel-border)', borderRadius: '50%', background: 'var(--row)', color: 'var(--ink)', fontSize: 15, cursor: 'pointer', padding: 0 }}>←</button>
             <div style={{ minWidth: 150, textAlign: 'center', padding: '0 6px' }}>
@@ -2145,7 +2281,7 @@ export default class Editor extends React.Component<Props, EditorState> {
 
         {/* Indikator & kendali zoom kanvas */}
         {isEdit && (
-          <div data-ui="1" style={{ position: 'fixed', left: '50%', bottom: 14, transform: 'translateX(-50%)', zIndex: 30, display: 'flex', alignItems: 'center', gap: 1, background: 'var(--panel)', border: '1px solid var(--panel-border)', borderRadius: 99, padding: 4, boxShadow: 'var(--shadow-ui)' }}>
+          <div data-ui="1" style={{ position: 'fixed', right: 294, bottom: 14, zIndex: 30, display: 'flex', alignItems: 'center', gap: 1, background: 'var(--panel)', border: '1px solid var(--panel-border)', borderRadius: 99, padding: 4, boxShadow: 'var(--shadow-ui)' }}>
             <button onClick={() => this.zoomStep(1 / 1.25)} disabled={c.z <= 0.041} className="hv"
               style={{ width: 28, height: 28, border: 'none', borderRadius: '50%', background: 'transparent', color: 'var(--text)', cursor: c.z <= 0.041 ? 'default' : 'pointer', opacity: c.z <= 0.041 ? 0.4 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}>
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 7 H11" /></svg>
