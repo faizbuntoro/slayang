@@ -6,6 +6,7 @@ import {
   CURRENT_DOC_KEY, applyTheme, docKey, getTheme, newId, readIndex, saveIndex, type Theme,
 } from '@/lib/storage';
 import type { DocData, IndexEntry } from '@/lib/types';
+import { KiteLogo } from '@/components/Logo';
 
 interface DocRow { en: IndexEntry; doc: DocData | null; }
 type Filter = 'semua' | 'proses' | 'selesai';
@@ -142,7 +143,7 @@ export default function Dashboard() {
       let legacy: DocData | null = null;
       try { legacy = JSON.parse(localStorage.getItem('prezi-kanvas-doc-v1') || 'null'); } catch {}
       if (legacy && Array.isArray(legacy.objects) && legacy.objects.length) {
-        ix = [{ id: 'utama', name: 'Kanvas Presentasi', status: 'proses', createdAt: Date.now(), updatedAt: Date.now() }, ...ix];
+        ix = [{ id: 'utama', name: 'Slayang', status: 'proses', createdAt: Date.now(), updatedAt: Date.now() }, ...ix];
         saveIndex(ix);
       }
     }
@@ -210,9 +211,9 @@ export default function Dashboard() {
       <div style={{ maxWidth: 1180, margin: '0 auto', padding: '30px 28px 70px', display: 'flex', flexDirection: 'column', gap: 22 }}>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <div style={{ width: 11, height: 11, flex: 'none', borderRadius: '50%', background: 'var(--ac)', boxShadow: '0 0 12px rgba(232,163,61,0.6)' }} />
+          <KiteLogo size={26} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-            <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--ink)', letterSpacing: '0.01em' }}>Kanvas Presentasi</div>
+            <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--ink)', letterSpacing: '0.01em' }}>Slayang</div>
           </div>
           <div style={{ flex: 1 }} />
           <button onClick={toggleTheme} title={dark ? 'Tema terang' : 'Tema gelap'} className="hv"

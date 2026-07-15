@@ -11,6 +11,7 @@ import {
   saveIndex, saveSettings, type Theme,
 } from '@/lib/storage';
 import type { AnimKind, Camera, CanvasObj, Conn, DocData, EditorSettings, Step } from '@/lib/types';
+import { KiteLogo } from '@/components/Logo';
 
 interface Props { docId: string; }
 
@@ -102,7 +103,7 @@ export default class Editor extends React.Component<Props, EditorState> {
     connectMode: false, connectFrom: null, editingConnId: null,
     mode: 'edit', presentIdx: 0, subIdx: 0, animMenu: false, activeStepId: null, tip: null, theme: 'dark',
     showSettings: false, settings: {}, stepDrag: null,
-    saveStatus: '', loaded: false, docName: 'Kanvas Presentasi',
+    saveStatus: '', loaded: false, docName: 'Slayang',
     recOn: false, recSec: 0, recError: '',
     guides: [],
   };
@@ -455,7 +456,7 @@ export default class Editor extends React.Component<Props, EditorState> {
     const ix = readIndex();
     let en = ix.find((x) => x.id === id);
     if (!en) {
-      en = { id, name: id === 'utama' ? 'Kanvas Presentasi' : 'Kanvas tanpa judul', status: 'proses', createdAt: Date.now() };
+      en = { id, name: id === 'utama' ? 'Slayang' : 'Kanvas tanpa judul', status: 'proses', createdAt: Date.now() };
       ix.unshift(en);
     }
     en.updatedAt = Date.now();
@@ -1561,7 +1562,7 @@ export default class Editor extends React.Component<Props, EditorState> {
             {/* Pil dokumen kiri-atas */}
             <div data-ui="1" style={{ position: 'absolute', left: 14, top: 14, zIndex: 30, display: 'flex', alignItems: 'center', gap: 8, background: 'var(--panel)', border: '1px solid var(--panel-border)', borderRadius: 99, padding: '8px 16px', boxShadow: 'var(--shadow-ui)' }}>
               <Link href="/dashboard" title="Kembali ke dasbor" className="hv" style={{ width: 26, height: 26, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', color: 'var(--text)', textDecoration: 'none', fontSize: 15, marginLeft: -6 }}>←</Link>
-              <div style={{ width: 9, height: 9, borderRadius: '50%', background: 'var(--ac)', boxShadow: '0 0 10px rgba(232,163,61,0.6)' }} />
+              <KiteLogo size={18} />
               <div style={{ fontSize: 13.5, fontWeight: 700, letterSpacing: '0.01em', color: 'var(--ink)', whiteSpace: 'nowrap' }}>{s.docName}</div>
             </div>
 

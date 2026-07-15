@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { KiteLogo } from '@/components/Logo';
 
 const STEPS = [
   { name: 'Semua ide', cx: 0, cy: 120, z: 0.4 },
@@ -169,9 +170,9 @@ export default function Landing() {
       <div style={{ maxWidth: 1120, margin: '0 auto', padding: '0 28px' }}>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 26, padding: '22px 0' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ width: 10, height: 10, flex: 'none', borderRadius: '50%', background: 'var(--ac)', boxShadow: '0 0 12px rgba(232,163,61,0.6)' }} />
-            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)', letterSpacing: '0.01em' }}>Kanvas Presentasi</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <KiteLogo size={22} />
+            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)', letterSpacing: '0.01em' }}>Slayang</div>
           </div>
           <div style={{ flex: 1 }} />
           <a href="#fitur" className="hv-ink" style={{ color: 'var(--muted)', textDecoration: 'none', fontSize: 13.5, fontWeight: 500 }}>Fitur</a>
@@ -261,8 +262,8 @@ export default function Landing() {
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '34px 0 40px', marginTop: 24, borderTop: '1px solid var(--divider)', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--ac)' }} />
-            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>© 2026 Kanvas Presentasi</div>
+            <KiteLogo size={16} />
+            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>© 2026 Slayang</div>
           </div>
           <div style={{ flex: 1 }} />
           <Link href="/dashboard" className="hv-ink" style={{ fontSize: 12.5, color: 'var(--muted)', textDecoration: 'none' }}>Dasbor</Link>

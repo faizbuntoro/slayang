@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Kanvas Presentasi — presentasi yang bergerak",
+  title: "Slayang — presentasi yang bergerak",
   description:
     "Buat presentasi di kanvas tak terbatas: tata ide, rancang jalur kamera, presentasikan dengan transisi sinematik, dan rekam sebagai video.",
 };
